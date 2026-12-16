@@ -564,6 +564,25 @@
             border-color: var(--error);
         }
 
+        /* Etiquetas discretas al fallar: forman parte del texto, así salen al copiar */
+        .option-tag {
+            margin-left: auto;
+            padding-left: 1rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        .option-tag.chosen {
+            color: var(--error);
+        }
+
+        .option-tag.right {
+            color: #047857;
+        }
+
         /* Etiqueta de "modo repaso" en el header del quiz */
         .review-badge {
             display: inline-block;
@@ -724,6 +743,7 @@ D) Python</div>
                 <button class="button" onclick="restartQuiz()">🔄 Reintentar Evaluación</button>
                 <!-- Botón de repasar errores: se oculta si no hay errores -->
                 <button class="button button-retry-errors" id="retryErrorsButton" onclick="retryErrors()">⚠️ Repasar Errores</button>
+                <button class="button button-secondary" id="copyErrorsButton" onclick="copyErrors()">📋 Copiar mis errores</button>
                 <button class="button button-secondary" onclick="newQuiz()">📝 Nueva Evaluación</button>
             </div>
         </div>
@@ -744,6 +764,8 @@ D) Python</div>
         let isReviewMode = false;
         // Opciones marcadas en la pregunta múltiple actual
         let selectedOptions = new Set();
+        // Fallos de la ronda actual con lo que elegiste, para el botón de copiar
+        let errorLog = [];
 
         // "P:" = una respuesta, "PM:" = varias. Varios * en una "P:" también la hacen múltiple.
         function parseQuestions(text) {
@@ -848,6 +870,7 @@ D) Python</div>
             currentQuestionIndex = 0;
             score = 0;
             errors = 0;
+            errorLog = [];
 
             document.getElementById('inputScreen').style.display = 'none';
             document.getElementById('quizScreen').style.display = 'block';
@@ -956,8 +979,30 @@ D) Python</div>
                 errors++;
                 feedback.className = 'feedback incorrect';
                 const correctTexts = question.correctAnswers.map(i => question.options[i]);
+                const chosenTexts = selected.map(i => question.options[i]);
                 const label = correctTexts.length > 1 ? 'Las correctas son' : 'La correcta es';
-                feedback.textContent = `✗ Respuesta incorrecta. ${label}: ${correctTexts.join(' | ')}`;
+                feedback.textContent =
+                    `✗ Respuesta incorrecta. Elegiste: ${chosenTexts.join(' | ')}. ${label}: ${correctTexts.join(' | ')}`;
+
+                // Etiqueta en cada opción relevante
+                options.forEach((opt, i) => {
+                    const isChosen = selected.includes(i);
+                    const isRight = question.correctAnswers.includes(i);
+                    if (!isChosen && !isRight) return;
+                    const tag = document.createElement('span');
+                    tag.className = 'option-tag ' + (isChosen && !isRight ? 'chosen' : 'right');
+                    tag.textContent = isChosen && isRight ? ' ← tu respuesta (correcta)'
+                        : isChosen ? ' ← tu respuesta'
+                        : ' ← correcta';
+                    opt.appendChild(tag);
+                });
+
+                errorLog.push({
+                    question: question.question,
+                    options: [...question.options],
+                    chosen: chosenTexts,
+                    correct: correctTexts
+                });
 
                 // Guardar la pregunta fallada (con las opciones originales sin shuffle)
                 // Buscamos la pregunta original por texto para reconstruirla limpiamente
@@ -1026,6 +1071,48 @@ D) Python</div>
             } else {
                 retryBtn.style.display = 'none';
             }
+
+            const copyBtn = document.getElementById('copyErrorsButton');
+            copyBtn.style.display = errorLog.length > 0 ? 'inline-block' : 'none';
+            copyBtn.textContent = '📋 Copiar mis errores';
+        }
+
+        // Copia al portapapeles todos los fallos de la ronda, listos para pegar
+        function copyErrors() {
+            if (errorLog.length === 0) return;
+
+            const text = `Mis errores (${errorLog.length} de ${questions.length}):\n\n` +
+                errorLog.map((e, n) =>
+                    `${n + 1}. ${e.question}\n` +
+                    `   Opciones: ${e.options.join(' | ')}\n` +
+                    `   Elegí: ${e.chosen.join(' | ')}\n` +
+                    `   Correcta: ${e.correct.join(' | ')}`
+                ).join('\n\n');
+
+            const btn = document.getElementById('copyErrorsButton');
+            const done = () => {
+                btn.textContent = '✓ Copiado';
+                setTimeout(() => { btn.textContent = '📋 Copiar mis errores'; }, 2000);
+            };
+
+            // Plan B para cuando el navegador no deja usar el portapapeles moderno (p. ej. abierto como archivo)
+            const fallback = () => {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.appendChild(area);
+                area.select();
+                document.execCommand('copy');
+                document.body.removeChild(area);
+                done();
+            };
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(done).catch(fallback);
+            } else {
+                fallback();
+            }
         }
 
         // --- Nuevo: Repasar solo las preguntas falladas ---
@@ -1040,6 +1127,7 @@ D) Python</div>
             currentQuestionIndex = 0;
             score = 0;
             errors = 0;
+            errorLog = [];
             // En modo repaso, acumulamos de nuevo los fallos para poder repasar otra vez
             failedQuestions = [];
 
@@ -1059,6 +1147,7 @@ D) Python</div>
             currentQuestionIndex = 0;
             score = 0;
             errors = 0;
+            errorLog = [];
 
             document.getElementById('resultsScreen').style.display = 'none';
             document.getElementById('quizScreen').style.display = 'block';
