@@ -564,6 +564,66 @@
             border-color: var(--error);
         }
 
+        /* Menú de asignaturas (archivos .md de la carpeta tests/) */
+        .subjects {
+            margin-bottom: 2rem;
+        }
+
+        .subjects h3 {
+            font-family: 'Playfair Display', serif;
+            color: var(--primary);
+            font-size: 1.25rem;
+            margin-bottom: 1rem;
+        }
+
+        .subjects-status {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+
+        .subject-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 0.75rem;
+        }
+
+        .subject-button {
+            background: white;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            padding: 1.1rem 1.25rem;
+            font-family: 'DM Sans', sans-serif;
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--primary);
+            cursor: pointer;
+            text-align: left;
+            transition: all 0.25s ease;
+        }
+
+        .subject-button:hover:not(:disabled) {
+            border-color: var(--accent);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(15, 52, 96, 0.1);
+        }
+
+        .subject-button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .manual-input {
+            border-top: 1px solid var(--border);
+            padding-top: 1.5rem;
+        }
+
+        .manual-input summary {
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--text-secondary);
+            margin-bottom: 1rem;
+        }
+
         /* Etiquetas discretas al fallar: forman parte del texto, así salen al copiar */
         .option-tag {
             margin-left: auto;
@@ -644,6 +704,15 @@
 
         <!-- Pantalla de entrada -->
         <div class="input-screen" id="inputScreen">
+            <div class="subjects">
+                <h3>📚 Asignaturas</h3>
+                <div class="error-message" id="subjectError"></div>
+                <div class="subjects-status" id="subjectsStatus">Cargando asignaturas…</div>
+                <div class="subject-grid" id="subjectGrid"></div>
+            </div>
+
+            <details class="manual-input">
+            <summary>✍️ Pegar un test manualmente</summary>
             <div class="format-info">
                 <h3>📋 Formato de Entrada</h3>
                 <p>Introduce tus preguntas siguiendo este formato:</p>
@@ -685,6 +754,7 @@ D) Python</div>
             <div class="button-group">
                 <button class="button" onclick="startQuiz()">Comenzar Evaluación →</button>
             </div>
+            </details>
         </div>
 
         <!-- Pantalla del quiz -->
@@ -842,10 +912,135 @@ D) Python</div>
             });
         }
 
+        // ===== Asignaturas: cada archivo .md de la carpeta tests/ del repositorio =====
+        // El repositorio se detecta solo a partir de la dirección (usuario.github.io/repo).
+        // Rellena estos dos valores solo si usas un dominio propio o la detección falla.
+        const GITHUB_OWNER = '';
+        const GITHUB_REPO = '';
+        const TESTS_FOLDER = 'tests';
+
+        let currentSubject = null;
+
+        // Posibles ubicaciones de la carpeta tests/ dentro del repositorio
+        function repoCandidates() {
+            const segments = location.pathname.split('/').filter(Boolean);
+            if (segments.length && segments[segments.length - 1].includes('.')) segments.pop(); // quita el .html
+
+            const ghMatch = location.hostname.match(/^([^.]+)\.github\.io$/i);
+            const list = [];
+
+            if (GITHUB_OWNER && GITHUB_REPO) {
+                const dirSegments = segments[0] === GITHUB_REPO ? segments.slice(1) : segments;
+                list.push({ owner: GITHUB_OWNER, repo: GITHUB_REPO, dir: dirSegments.join('/') });
+            } else if (ghMatch) {
+                const owner = ghMatch[1];
+                if (segments.length) {
+                    // Sitio de proyecto: usuario.github.io/repo/...
+                    list.push({ owner, repo: segments[0], dir: segments.slice(1).join('/') });
+                }
+                // Sitio de usuario: repo llamado usuario.github.io
+                list.push({ owner, repo: `${owner}.github.io`, dir: segments.join('/') });
+            }
+
+            // GitHub Pages también puede publicar desde la carpeta docs/
+            return list.flatMap(c => {
+                const base = (c.dir ? c.dir + '/' : '') + TESTS_FOLDER;
+                return [
+                    { ...c, path: base },
+                    { ...c, path: 'docs/' + base }
+                ];
+            });
+        }
+
+        async function listSubjectFiles() {
+            let rateLimited = false;
+
+            for (const c of repoCandidates()) {
+                try {
+                    const res = await fetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/${c.path}`);
+                    if (res.status === 403) rateLimited = true;
+                    if (!res.ok) continue;
+                    const items = await res.json();
+                    if (!Array.isArray(items)) continue;
+                    return items
+                        .filter(item => item.type === 'file' && /\.md$/i.test(item.name) && item.name.toLowerCase() !== 'readme.md')
+                        .map(item => item.name);
+                } catch (e) { /* probamos la siguiente ubicación */ }
+            }
+
+            // Plan B: una lista escrita a mano en tests/lista.json, p. ej. ["GBD.md", "ISO.md"]
+            try {
+                const res = await fetch(`${TESTS_FOLDER}/lista.json`, { cache: 'no-cache' });
+                if (res.ok) return await res.json();
+            } catch (e) { /* sin lista */ }
+
+            throw new Error(rateLimited
+                ? 'GitHub limita las consultas a 60 por hora. Espera un rato y recarga la página.'
+                : `No se encontró la carpeta "${TESTS_FOLDER}" en el repositorio.`);
+        }
+
+        function subjectDisplayName(fileName) {
+            return fileName.replace(/\.md$/i, '').replace(/_/g, ' ');
+        }
+
+        async function loadSubjects() {
+            const status = document.getElementById('subjectsStatus');
+            const grid = document.getElementById('subjectGrid');
+            grid.innerHTML = '';
+
+            if (location.protocol === 'file:') {
+                status.textContent = 'Las asignaturas solo se cargan desde la dirección de GitHub Pages, no abriendo el archivo desde el ordenador. Puedes pegar un test manualmente.';
+                return;
+            }
+
+            try {
+                const files = (await listSubjectFiles())
+                    .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+
+                if (files.length === 0) {
+                    status.textContent = `La carpeta "${TESTS_FOLDER}" está vacía. Sube un archivo .md por asignatura.`;
+                    return;
+                }
+
+                status.textContent = '';
+                files.forEach(fileName => {
+                    const btn = document.createElement('button');
+                    btn.className = 'subject-button';
+                    btn.textContent = subjectDisplayName(fileName);
+                    btn.onclick = () => selectSubject(fileName, btn);
+                    grid.appendChild(btn);
+                });
+            } catch (e) {
+                status.textContent = e.message + ' Puedes pegar un test manualmente.';
+            }
+        }
+
+        async function selectSubject(fileName, btn) {
+            const errorEl = document.getElementById('subjectError');
+            const label = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Cargando…';
+
+            try {
+                const res = await fetch(`${TESTS_FOLDER}/${encodeURIComponent(fileName)}`, { cache: 'no-cache' });
+                if (!res.ok) throw new Error();
+                const text = await res.text();
+                startQuizFromText(text, subjectDisplayName(fileName), errorEl);
+            } catch (e) {
+                errorEl.textContent = `⚠️ No se pudo cargar "${fileName}".`;
+                errorEl.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = label;
+            }
+        }
+
         function startQuiz() {
             const input = document.getElementById('quizInput').value;
-            const errorMessage = document.getElementById('errorMessage');
+            startQuizFromText(input, null, document.getElementById('errorMessage'));
+        }
 
+        function startQuizFromText(input, subjectName, errorMessage) {
             if (!input.trim()) {
                 errorMessage.textContent = '⚠️ Por favor, introduce al menos una pregunta.';
                 errorMessage.style.display = 'block';
@@ -861,6 +1056,7 @@ D) Python</div>
             }
 
             errorMessage.style.display = 'none';
+            currentSubject = subjectName;
             isReviewMode = false;
             failedQuestions = [];
 
@@ -882,8 +1078,8 @@ D) Python</div>
             answered = false;
             const question = questions[currentQuestionIndex];
 
-            document.getElementById('questionCounter').textContent = 
-                `Pregunta ${currentQuestionIndex + 1} de ${questions.length}`;
+            document.getElementById('questionCounter').textContent =
+                `${currentSubject ? currentSubject + ' · ' : ''}Pregunta ${currentQuestionIndex + 1} de ${questions.length}`;
 
             // Mostrar badge si estamos en modo repaso
             const badgeContainer = document.getElementById('reviewBadgeContainer');
@@ -1081,7 +1277,7 @@ D) Python</div>
         function copyErrors() {
             if (errorLog.length === 0) return;
 
-            const text = `Mis errores (${errorLog.length} de ${questions.length}):\n\n` +
+            const text = `Mis errores${currentSubject ? ' — ' + currentSubject : ''} (${errorLog.length} de ${questions.length}):\n\n` +
                 errorLog.map((e, n) =>
                     `${n + 1}. ${e.question}\n` +
                     `   Opciones: ${e.options.join(' | ')}\n` +
@@ -1162,7 +1358,12 @@ D) Python</div>
             document.getElementById('resultsScreen').style.display = 'none';
             document.getElementById('inputScreen').style.display = 'block';
             document.getElementById('quizInput').value = '';
+            document.getElementById('subjectError').style.display = 'none';
+            currentSubject = null;
+            window.scrollTo(0, 0);
         }
+
+        loadSubjects();
     </script>
 </body>
 </html>
