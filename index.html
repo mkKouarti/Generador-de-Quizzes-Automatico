@@ -598,6 +598,7 @@
             color: var(--primary);
             cursor: pointer;
             text-align: left;
+            overflow-wrap: anywhere; /* parte nombres largos sin espacios en vez de desbordar */
             transition: all 0.25s ease;
         }
 
@@ -980,7 +981,8 @@ D) Python</div>
         }
 
         function subjectDisplayName(fileName) {
-            return fileName.replace(/\.md$/i, '').replace(/_/g, ' ');
+            // Guiones y guiones bajos se muestran como espacios: "Bases-de-datos.md" → "Bases de datos"
+            return fileName.replace(/\.md$/i, '').replace(/[_-]+/g, ' ').trim();
         }
 
         async function loadSubjects() {
